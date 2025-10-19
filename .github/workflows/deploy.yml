@@ -1,4 +1,4 @@
-name: Deploy to Google Cloud Storage
+name: Deploy Static Portfolio to Google Cloud Storage
 
 on:
   push:
@@ -13,12 +13,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env: # map secrets to env so we can safely test them
+      GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      GCS_BUCKET: ${{ secrets.GCS_BUCKET }}
+      GCP_SERVICE_ACCOUNT_KEY: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
 
     steps:
-      - name: Checkout repository
+      - name: 🧾 Checkout repository
         uses: actions/checkout@v4
 
-      - name: Prepare files for upload (exclude workflow & git files)
+      - name: 🧹 Prepare files for upload (exclude workflow & git files)
         run: |
           mkdir -p out
           rsync -a --delete \
@@ -30,29 +34,37 @@ jobs:
 
       - name: 🔎 Verify required secrets exist
         run: |
-          test -n "${{ secrets.GCP_PROJECT_ID }}" || (echo "❌ Missing GCP_PROJECT_ID" && exit 1)
-          test -n "${{ secrets.GCS_BUCKET }}" || (echo "❌ Missing GCS_BUCKET" && exit 1)
-          test -n "${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}" || (echo "❌ Missing GCP_SERVICE_ACCOUNT_KEY" && exit 1)
+          [ -n "$GCP_PROJECT_ID" ] || { echo "❌ Missing GCP_PROJECT_ID"; exit 1; }
+          [ -n "$GCS_BUCKET" ] || { echo "❌ Missing GCS_BUCKET"; exit 1; }
+          [ -n "$GCP_SERVICE_ACCOUNT_KEY" ] || { echo "❌ Missing GCP_SERVICE_ACCOUNT_KEY"; exit 1; }
           echo "✅ All required secrets are present."
 
-      - name: Authenticate with Google Cloud
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
-
-      - name: Set up gcloud CLI
+      - name: ☁️ Set up gcloud CLI
         uses: google-github-actions/setup-gcloud@v2
         with:
-          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          project_id: ${{ env.GCP_PROJECT_ID }}
 
-      - name: Deploy updated site to GCS bucket
+      - name: 🔐 Authenticate using service account key
         run: |
-          gsutil -m rsync -r -d ./out gs://${{ secrets.GCS_BUCKET }}
+          printf '%s' "$GCP_SERVICE_ACCOUNT_KEY" > "$HOME/gcp-key.json"
+          gcloud auth activate-service-account --key-file="$HOME/gcp-key.json"
+          echo "✅ Active accounts:"
+          gcloud auth list
 
-      - name: Print deployment summary
+      - name: 🧪 Sanity-check access to bucket
+        run: |
+          echo "Listing bucket gs://$GCS_BUCKET ..."
+          gsutil ls "gs://$GCS_BUCKET" >/dev/null
+          echo "✅ Able to access bucket."
+
+      - name: 🚀 Deploy updated site to GCS bucket
+        run: |
+          gsutil -m rsync -r -d ./out "gs://$GCS_BUCKET"
+
+      - name: ✅ Print deployment summary
         run: |
           echo "--------------------------------------------------"
           echo "🎉 Deployment complete!"
-          echo "✅ Files successfully synced to: gs://${{ secrets.GCS_BUCKET }}"
-          echo "🌐 Live site: https://staceysugiono.com"
+          echo "✅ Synced to: gs://$GCS_BUCKET"
+          echo "🌐 Live: https://staceysugiono.com"
           echo "--------------------------------------------------"
